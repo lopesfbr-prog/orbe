@@ -1,0 +1,73 @@
+# Orbe — notas de arquitetura (para o próprio Orbe e para quem for mexer)
+
+O Orbe é o Claude Code com voz: um orbe de névoa luminosa no canto inferior
+direito do Windows. Este arquivo vai junto na instalação; quando o usuário pede
+uma melhoria por voz, o Orbe lê isto antes de editar o próprio código e
+registra aqui o que mudou.
+
+## Estrutura
+- `ui/orb.js`: renderizador WebGL1 do orbe (simplex 3D + fBm + domain warping,
+  filamentos aditivos, fresnel, halo). Estados `idle|listening|thinking|speaking`,
+  `feed(analyser)`, `setLevel()`. `ui/demo.html` é uma demo isolada (servir por HTTP).
+- `voz/voz.py`: sidecar Python, JSON por linha no stdin/stdout, dono do microfone.
+  - Ativação: Vosk em gramática restrita (`ORBE_CHAMADA` com confiança ≥ 0,75,
+    ou só `ORBE_APELIDO` com ≥ 0,85).
+  - Escuta: VAD de energia com piso adaptativo; `preroll` reaproveita o último ~1 s.
+  - STT: faster-whisper `small` int8, com `initial_prompt` de termos e vocabulário aprendido.
+  - TTS: edge-tts (`ORBE_VOZ`), rate +6%.
+- `app/` (Electron 45 + `@anthropic-ai/claude-agent-sdk`):
+  - `config.js`: `%APPDATA%\Orbe\orbe.json`, caminhos, localização do `claude.exe`, regex da chamada.
+  - `main.js`: janela transparente sem foco e click-through fora do orbe,
+    bandeja, atalho, autostart, fila ordenada de TTS, quebra em frases, fases da
+    conversa, confirmação falada e interrupção.
+  - `brain.js`: sessão persistente do `claude.exe` com `cwd = workspace` e o prompt de voz.
+  - `pc.js`: servidor MCP embutido `pc`, com estas ferramentas:
+    - abrir: `abrir_app` (catálogo `Get-StartApps`), `abrir_site`, `abrir_caminho`, `abrir_sessao_claude` (Windows Terminal);
+    - janelas: `trazer_para_frente`;
+    - entrada: `pedir_texto`, `ouvir_soletrado`;
+    - permissões: `listar_permissoes`, `liberar_sempre`, `revogar_permissao`;
+    - consulta: `listar_apps`, `listar_pastas`;
+    - `reiniciar_orbe`.
+  - `frente.ps1`: traz uma janela para a frente (Alt sintético + AttachThreadInput + SetForegroundWindow).
+  - `classificador.js`:
+    - `Classificador`: decide se a resposta ao "Posso…?" é sim, não ou outro.
+      Usa um léxico informal pt-BR, as formas aprendidas e um fallback em Haiku.
+    - `Juiz`: diz se a ação foi pedida explicitamente.
+    - `PERIGO`: regex de ações que sempre perguntam.
+  - `aprendiz.js`: registra diálogos e, após cada conversa, uma sessão isolada
+    revisa `aprendizado/perfil.json`. O perfil traz estilo, preferências,
+    atalhos, correções de transcrição, confirmações, vocabulário, rotinas e o que evitar.
+  - `permissoes.js`: `permissoes.json`, com ações de abrir liberadas para sempre.
+  - `renderer/`: tela, fila de áudio Web Audio → AnalyserNode → orbe. Também
+    faz o barge-in: `getUserMedia` com `echoCancellation` detecta o usuário
+    falando por cima da voz do Orbe. Ainda em `renderer/`: `entrada.html`, o campinho de digitar.
+
+## Autorização (ordem)
+1. Pedido explícito de abrir ("abre o Excel") autoriza as ferramentas `abrir_*`.
+2. Permissões permanentes (`permissoes.json`), só para ações de abrir.
+3. Juiz: se a ação é exatamente o que o usuário mandou e não casa com `PERIGO`, faz direto.
+4. O resto pergunta por voz.
+   - "sim / pode / faz lá" autoriza.
+   - "pode fazer tudo" libera o resto do pedido.
+   - "pode sempre" grava uma permissão permanente.
+   - "não", ou silêncio, nega.
+   - Uma frase que não é sim nem não vira instrução nova.
+
+Nunca usar `bypassPermissions`. Apagar, formatar, desligar, mexer em rede,
+registro ou SSH sempre passa pela confirmação falada.
+
+## Auto-melhoria
+O Orbe pode editar este código (cada edição é confirmada por voz) e chamar
+`mcp__pc__reiniciar_orbe`. Antes de reiniciar, ele roda `node --check` em todo o JS e
+`py_compile` no `voz.py`, e só reinicia se tudo passar. `renderer/package.json` tem
+`"type":"module"` só para o `--check` entender o ESM.
+
+## Problemas conhecidos
+- Microfones com supressão de ruído agressiva (ex.: Intel Smart Sound) entregam
+  silêncio digital e cortam o começo da fala. Desligar "Aprimoramentos de áudio".
+- As notificações do Windows ficam numa camada que app comum não ultrapassa
+  (exigiria UIAccess); por isso o orbe fica `subir` px acima do canto.
+- Sem TTS offline: se o edge-tts cair, o Orbe fica mudo.
+
+## Registro de mudanças feitas pelo próprio Orbe
+(vazio)

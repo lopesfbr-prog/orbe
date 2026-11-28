@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>Orbe — digitar</title>
+<style>
+  html, body { margin:0; height:100%; background:transparent; overflow:hidden;
+    font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; }
+  .box { position:absolute; inset:8px; border-radius:18px; padding:10px 14px 12px;
+    background:rgba(22,18,16,.94); border:1px solid rgba(217,119,87,.45);
+    box-shadow:0 12px 36px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.03) inset;
+    display:flex; flex-direction:column; gap:7px; animation:in .35s cubic-bezier(.2,.9,.25,1.1); }
+  @keyframes in { from { opacity:0; transform:translateY(8px) scale(.97); } }
+  label { font-size:12px; color:#d9b8a3; letter-spacing:.2px; }
+  input { all:unset; font-size:16px; color:#f4ebdd; padding:7px 10px; border-radius:10px;
+    background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.08); caret-color:#D97757; }
+  input:focus { border-color:rgba(217,119,87,.6); }
+  .dica { font-size:11px; color:#8f8274; }
+</style>
+</head>
+<body>
+<div class="box">
+  <label id="q">Digite</label>
+  <input id="t" autocomplete="off" spellcheck="false">
+  <div class="dica">Enter para enviar · Esc para cancelar</div>
+</div>
+<script src="entrada.js"></script>
+</body>
+</html>

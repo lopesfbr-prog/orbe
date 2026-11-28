@@ -1,0 +1,19 @@
+{
+  "name": "orbe",
+  "owner": { "name": "lopesfbr-prog" },
+  "metadata": {
+    "description": "Orbe — assistente de voz em pt-BR para Windows com o Claude Code como cérebro",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "orbe",
+      "source": "./",
+      "description": "Assistente de voz em forma de orbe de névoa para Windows. Instala, liga, configura e desinstala pelo Claude Code.",
+      "version": "0.1.0",
+      "author": { "name": "lopesfbr-prog" },
+      "keywords": ["voz", "assistente", "windows", "pt-BR"],
+      "category": "productivity"
+    }
+  ]
+}

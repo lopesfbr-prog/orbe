@@ -1,0 +1,234 @@
+"""voz.py — sidecar de voz do Orbe.
+
+Protocolo: JSON por linha.
+  stdin  (comandos): {"cmd":"wake"} | {"cmd":"listen","timeout":6} | {"cmd":"off"}
+                     {"cmd":"say","id":1,"text":"..."} | {"cmd":"quit"}
+  stdout (eventos):  {"ev":"ready"} | {"ev":"wake"} | {"ev":"level","v":0.3}
+                     {"ev":"speech"} (começou a falar) | {"ev":"text","text":"..."}
+                     {"ev":"audio","id":1,"b64":"..."} (mp3) | {"ev":"error","msg":"..."}
+
+Modos do microfone:
+  wake   -> Vosk com gramática restrita, só reage à frase de ativação (ORBE_CHAMADA / ORBE_APELIDO)
+  listen -> grava uma fala até ~0,8 s de silêncio e transcreve com faster-whisper
+  off    -> microfone ignorado (ex.: enquanto o Orbe fala, para não ouvir a si mesmo)
+"""
+import asyncio, base64, json, os, sys, threading, time
+
+import numpy as np
+import sounddevice as sd
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+MODELOS = os.environ.get("ORBE_MODELOS") or os.path.join(BASE, "modelos")
+SR = 16000
+BLOCK = 480                     # 30 ms
+VOZ = os.environ.get("ORBE_VOZ", "pt-BR-AntonioNeural")
+WAKE = os.environ.get("ORBE_CHAMADA", "fala claudinho").strip().lower()
+APELIDO = os.environ.get("ORBE_APELIDO", "claudinho").strip().lower()
+TERMOS = os.environ.get("ORBE_TERMOS", "Claude, Chrome")
+# frases "isca": dão ao Vosk alternativas para não forçar tudo na frase de ativação
+GRAMATICA = list(dict.fromkeys([WAKE, APELIDO, *WAKE.split(), "fala comigo", "claro", "[unk]"]))
+
+out_lock = threading.Lock()
+def emit(**ev):
+    with out_lock:
+        sys.stdout.write(json.dumps(ev, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+def log(*a):
+    print(*a, file=sys.stderr, flush=True)
+
+
+class Voz:
+    def __init__(self, loop):
+        self.loop = loop
+        self.mode = "off"
+        self.audio_q: asyncio.Queue = asyncio.Queue()
+        self.vosk = None
+        self.whisper = None
+        self.listen_task = None
+        self.vocab = ""              # vocabulário aprendido (vem do aprendiz)
+        import collections
+        self.ring = collections.deque(maxlen=34)   # ~1 s de áudio
+
+    # ---------- modelos ----------
+    def load(self):
+        import vosk
+        vosk.SetLogLevel(-1)
+        m = vosk.Model(os.path.join(MODELOS, "vosk-model-small-pt-0.3"))
+        self.vosk_model = m
+        self._new_vosk()
+        from faster_whisper import WhisperModel
+        self.whisper = WhisperModel("small", device="cpu", compute_type="int8",
+                                    download_root=os.path.join(MODELOS, "whisper"))
+
+    def _new_vosk(self):
+        import vosk
+        self.vosk = vosk.KaldiRecognizer(self.vosk_model, SR, json.dumps(GRAMATICA, ensure_ascii=False))
+        self.vosk.SetWords(True)
+
+    # ---------- microfone ----------
+    def _cb(self, indata, frames, t, status):
+        self.loop.call_soon_threadsafe(self.audio_q.put_nowait, bytes(indata))
+
+    async def mic_loop(self):
+        with sd.RawInputStream(samplerate=SR, blocksize=BLOCK, channels=1, dtype="int16", callback=self._cb):
+            while True:
+                blk = await self.audio_q.get()
+                self.ring.append(blk)          # último ~1 s, para não perder o começo numa interrupção
+                if self.mode == "wake":
+                    self._wake(blk)
+                elif self.mode == "listen" and self.listen_buf is not None:
+                    self.listen_buf.append(blk)
+
+    def _wake(self, blk):
+        if self.vosk.AcceptWaveform(blk):
+            r = json.loads(self.vosk.Result())
+            words = r.get("result", [])
+            text = r.get("text", "")
+            if text:
+                log("wake ouviu:", text, [round(w.get("conf", 0), 2) for w in words])
+            # frase inteira, ou só o apelido (filtros de microfone às vezes cortam o começo da fala)
+            conf = min((w.get("conf", 0) for w in words), default=0)
+            if (text == WAKE and conf >= 0.75) or (text == APELIDO and conf >= 0.85):
+                log("wake:", words)
+                self.mode = "off"
+                self._new_vosk()
+                emit(ev="wake")
+        else:
+            p = json.loads(self.vosk.PartialResult()).get("partial", "")
+            if len(p) > 40:          # partial longo demais = conversa de fundo; zera
+                self._new_vosk()
+
+    # ---------- escuta de uma fala ----------
+    async def listen(self, timeout=6.0, max_len=25.0, silence_end=800, preroll=False):
+        """Grava até silêncio. VAD por energia com piso de ruído adaptativo.
+        preroll: o usuário já começou a falar (interrupção) — inclui o último ~1 s e já conta como fala."""
+        self.listen_buf = []
+        self.mode = "listen"
+        noise = 120.0
+        started = bool(preroll)
+        speech_ms = 0
+        silence_ms = 0
+        t0 = time.monotonic()
+        idx = 0
+        frames = [np.frombuffer(b, dtype=np.int16).astype(np.float32) for b in list(self.ring)] if preroll else []
+        if preroll:
+            emit(ev="speech")
+        while True:
+            await asyncio.sleep(0.03)
+            while idx < len(self.listen_buf):
+                blk = np.frombuffer(self.listen_buf[idx], dtype=np.int16).astype(np.float32)
+                idx += 1
+                frames.append(blk)
+                rms = float(np.sqrt(np.mean(blk * blk)) + 1e-6)
+                if not started:
+                    noise = 0.95 * noise + 0.05 * rms
+                thr = max(noise * 2.8, 350.0)
+                emit(ev="level", v=round(min(1.0, rms / 6000.0) ** 0.6, 3))
+                if rms > thr:
+                    speech_ms += 30; silence_ms = 0
+                    if not started and speech_ms >= 120:
+                        started = True
+                        emit(ev="speech")
+                else:
+                    silence_ms += 30
+                    if not started:
+                        speech_ms = max(0, speech_ms - 30)
+            el = time.monotonic() - t0
+            if self.mode != "listen":
+                self.listen_buf = None
+                return None
+            if not started and el > timeout:
+                break
+            if started and (silence_ms >= silence_end or el > max_len):
+                break
+        self.mode = "off"
+        self.listen_buf = None
+        emit(ev="level", v=0)
+        if not started:
+            return ""
+        audio = np.concatenate(frames) / 32768.0
+        text = await asyncio.to_thread(self._transcribe, audio)
+        return text
+
+    def _transcribe(self, audio):
+        termos = TERMOS
+        if self.vocab:
+            termos = self.vocab + ", " + termos
+        segs, _ = self.whisper.transcribe(
+            audio, language="pt", beam_size=1, vad_filter=True,
+            initial_prompt=f"Conversa com o {APELIDO.title()}. Termos: {termos[:600]}.")
+        return " ".join(s.text.strip() for s in segs).strip()
+
+    async def run_listen(self, timeout, max_len=25.0, silence_end=800, preroll=False):
+        try:
+            text = await self.listen(timeout=timeout, max_len=max_len, silence_end=silence_end, preroll=preroll)
+            if text is not None:
+                emit(ev="text", text=text)
+        except Exception as e:
+            emit(ev="error", msg=f"listen: {e}")
+
+    # ---------- TTS ----------
+    async def say(self, id_, text):
+        import edge_tts
+        try:
+            buf = bytearray()
+            c = edge_tts.Communicate(text, VOZ, rate="+6%")
+            async for ch in c.stream():
+                if ch["type"] == "audio":
+                    buf += ch["data"]
+            emit(ev="audio", id=id_, b64=base64.b64encode(bytes(buf)).decode())
+        except Exception as e:
+            emit(ev="error", msg=f"tts: {e}", id=id_)
+            emit(ev="audio", id=id_, b64="")
+
+    # ---------- comandos ----------
+    async def handle(self, msg):
+        cmd = msg.get("cmd")
+        if cmd == "wake":
+            self._new_vosk(); self.mode = "wake"
+        elif cmd == "off":
+            self.mode = "off"
+        elif cmd == "listen":
+            self.mode = "off"
+            if self.listen_task and not self.listen_task.done():
+                await asyncio.sleep(0.05)
+            self.listen_task = asyncio.create_task(self.run_listen(
+                float(msg.get("timeout", 6)), float(msg.get("max", 25)), int(msg.get("silence", 800)),
+                bool(msg.get("preroll", False))))
+        elif cmd == "say":
+            asyncio.create_task(self.say(msg.get("id"), msg.get("text", "")))
+        elif cmd == "vocab":
+            self.vocab = str(msg.get("text", ""))[:500]
+        elif cmd == "quit":
+            os._exit(0)
+
+
+async def main():
+    loop = asyncio.get_running_loop()
+    v = Voz(loop)
+    await asyncio.to_thread(v.load)
+    v.listen_buf = None
+    cmd_q: asyncio.Queue = asyncio.Queue()
+
+    def reader():
+        for line in sys.stdin:
+            line = line.strip()
+            if line:
+                try: loop.call_soon_threadsafe(cmd_q.put_nowait, json.loads(line))
+                except Exception as e: log("cmd inválido:", e)
+        os._exit(0)                 # app fechou o stdin -> encerra
+    threading.Thread(target=reader, daemon=True).start()
+
+    asyncio.create_task(v.mic_loop())
+    emit(ev="ready")
+    while True:
+        await v.handle(await cmd_q.get())
+
+if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdin.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    asyncio.run(main())

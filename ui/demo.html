@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orbe — demo</title>
+<style>
+  :root { color-scheme: dark; }
+  html,body { margin:0; height:100%; background:#0b0a0f; overflow:hidden;
+    font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; color:#e9e2d8; }
+  body { background: radial-gradient(1200px 800px at 50% 45%, #17141d 0%, #0b0a0f 60%, #060509 100%); }
+  canvas { position:fixed; inset:0; width:100vw; height:100vh; display:block; }
+  .caption { position:fixed; left:0; right:0; bottom:120px; text-align:center;
+    font-size:18px; letter-spacing:.2px; opacity:.85; min-height:1.4em;
+    text-shadow:0 0 18px rgba(217,119,87,.35); transition:opacity .4s; }
+  .bar { position:fixed; left:50%; bottom:36px; transform:translateX(-50%);
+    display:flex; gap:8px; padding:8px; border-radius:999px;
+    background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.08);
+    backdrop-filter: blur(14px); }
+  .bar button { all:unset; cursor:pointer; padding:8px 14px; border-radius:999px;
+    font-size:13px; color:#cfc6ba; transition:background .2s,color .2s; }
+  .bar button:hover { background:rgba(255,255,255,.07); color:#fff; }
+  .bar button.on { background:rgba(217,119,87,.22); color:#ffd9c9; }
+  .hint { position:fixed; top:18px; left:0; right:0; text-align:center; font-size:12px; opacity:.4; }
+</style>
+</head>
+<body>
+<canvas id="orb"></canvas>
+<div class="hint">1 ocioso · 2 ouvindo (microfone) · 3 pensando · 4 falando (simulado) · F tela cheia</div>
+<div class="caption" id="cap"></div>
+<div class="bar">
+  <button data-s="idle" class="on">Ocioso</button>
+  <button data-s="listening">Ouvindo</button>
+  <button data-s="thinking">Pensando</button>
+  <button data-s="speaking">Falando</button>
+</div>
+<script type="module">
+import { Orb } from './orb.js';
+const orb = new Orb(document.getElementById('orb'), { scale: 0.20 });
+const cap = document.getElementById('cap');
+let ctx, micAnalyser, micStream, speakTimer;
+
+const captions = {
+  idle: '',
+  listening: 'Estou ouvindo…',
+  thinking: 'Pensando…',
+  speaking: 'Oi! Eu sou o Claude. Pode falar comigo quando quiser.'
+};
+
+async function mic(on) {
+  if (!on) { micStream?.getTracks().forEach(t => t.stop()); micStream = null; orb.feed(null); return; }
+  ctx ??= new AudioContext();
+  micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  const src = ctx.createMediaStreamSource(micStream);
+  micAnalyser = ctx.createAnalyser();
+  src.connect(micAnalyser);
+  orb.feed(micAnalyser);
+}
+
+// fala simulada: envelope silábico com pausas entre "palavras"
+function fakeSpeech(on) {
+  clearInterval(speakTimer); orb.setLevel(0);
+  if (!on) return;
+  let t = 0, word = 0;
+  speakTimer = setInterval(() => {
+    t += 0.03;
+    if (Math.random() < 0.04) word = 0.25 + Math.random()*0.15;   // pausa
+    word = Math.max(0, word - 0.03);
+    const syl = Math.max(0, Math.sin(t*22 + Math.sin(t*3)*2));
+    const v = word > 0 ? 0.04 : (0.25 + 0.55*syl) * (0.7 + 0.3*Math.sin(t*1.7));
+    orb.setLevel(v);
+  }, 30);
+}
+
+async function go(s) {
+  document.querySelectorAll('.bar button').forEach(b => b.classList.toggle('on', b.dataset.s === s));
+  await mic(false); fakeSpeech(false);
+  orb.setState(s);
+  cap.textContent = captions[s];
+  if (s === 'listening') { try { await mic(true); } catch (e) { cap.textContent = 'Microfone indisponível: ' + e.message; } }
+  if (s === 'speaking') fakeSpeech(true);
+}
+
+document.querySelectorAll('.bar button').forEach(b => b.onclick = () => go(b.dataset.s));
+addEventListener('keydown', e => {
+  const m = { '1':'idle','2':'listening','3':'thinking','4':'speaking' }[e.key];
+  if (m) go(m);
+  if (e.key.toLowerCase() === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+});
+go('idle');
+</script>
+</body>
+</html>
