@@ -13,7 +13,8 @@ aprende o seu jeito com o tempo.
 - **Ouve sempre.** Ativa por voz ("Orbe" ou "Claudinho", com ou sem "Fala"), pelo atalho ou clicando no orbe. Chamada duvidosa, como o primeiro "Orbe" depois de um silêncio, é conferida pelo Whisper em vez de ser descartada.
 - **A voz tem prioridade.** Faltou memória: ele fecha sozinho o que roda escondido (Phone Link, Copilot, widgets, navegador sem janela) e avisa. Nada com janela aberta é fechado sem perguntar. Pedido pesado demais: ele pergunta o que você quer fechar.
 - **`/orbe:resumo`:** no Claude Code, faz o Orbe falar um resumo curto da última resposta, para quem não quer ler textão.
-- **Independente.** Roda sozinho, aberto pelo Windows. Não depende de nenhuma sessão do Claude Code ficar aberta.
+- **Independente e sempre de pé.** Roda sozinho, aberto pelo Windows, sem depender de nenhuma sessão do Claude Code. Um vigia (tarefa agendada "Orbe vigia") confere a cada minuto e reabre o Orbe se ele cair. Se você fechar pelo "Sair", o vigia respeita. Se a tela travar, ela recarrega sozinha.
+- **Ouve mesmo com barulho.** Se o detector de voz não tiver certeza (chuva, ventilador), o Whisper confere o áudio antes de desistir do seu pedido.
 - **Fala com voz neural.** Começa a falar na primeira frase, enquanto o resto ainda está sendo pensado.
 - **Pode ser interrompido.** Falar por cima corta a voz na hora e ele ouve o novo pedido (com cancelamento de eco).
 - **Age no PC.** Abre aplicativos, sites (no navegador que você pedir), pastas e sessões do Claude Code no Windows Terminal, e traz a janela para a frente. Qualquer outra coisa, ele faz pelo PowerShell.

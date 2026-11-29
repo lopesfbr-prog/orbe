@@ -17,6 +17,9 @@ const LOG_FILE = path.join(DADOS, 'orbe.log');
 const W = 440, H = 340;
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
+// scripts\vigia.ps1 reabre o Orbe se ele sumir, a não ser que este flag diga que foi fechado de propósito
+const PARADO_FLAG = path.join(DADOS, 'parado.flag');
+try { fs.unlinkSync(PARADO_FLAG); } catch {}
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 // ---------------- config / log ----------------
@@ -43,7 +46,12 @@ function createWindow() {
   placeWindow();
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.on('console-message', (e) => log('tela:', e.level, e.message));
-  win.webContents.on('render-process-gone', (_e, d) => log('tela caiu', d.reason));
+  // a tela (orbe) nunca pode sumir: se o renderer cair ou travar, recarrega
+  win.webContents.on('render-process-gone', (_e, d) => {
+    log('tela caiu', d.reason, '— recarregando');
+    setTimeout(() => { try { win.webContents.reload(); } catch (e) { log('recarregar tela falhou', e.message); } }, 1000);
+  });
+  win.on('unresponsive', () => { log('tela travou — recarregando'); try { win.webContents.forcefullyCrashRenderer(); } catch {} });
   screen.on('display-metrics-changed', placeWindow);
 }
 const ui = (ch, data) => win && !win.isDestroyed() && win.webContents.send(ch, data);
@@ -73,6 +81,7 @@ function startVoz() {
   voz = spawn(PY, ['-u', path.join(VOZ_DIR, 'voz.py')], { cwd: VOZ_DIR, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', ORBE_NOMES: cfg.nomes.join(','), ORBE_VOZ: cfg.voz, ORBE_TERMOS: cfg.termos }  });
   readline.createInterface({ input: voz.stdout }).on('line', (l) => { try { onVoz(JSON.parse(l)); } catch (e) { log('voz linha inválida', l); } });
   readline.createInterface({ input: voz.stderr }).on('line', (l) => log('voz:', l));
+  try { require('os').setPriority(voz.pid, require('os').constants.priority.PRIORITY_ABOVE_NORMAL); } catch {}
   voz.on('exit', (c) => { log('voz saiu', c); vozReady = false; if (!quitting) setTimeout(startVoz, 3000); });
 }
 const vozCmd = (o) => vozReady && voz.stdin.write(JSON.stringify(o) + '\n');
@@ -486,7 +495,8 @@ function buildTray() {
     { label: 'Permissões permanentes', click: () => { permissoes.ler(); require('electron').shell.openPath(permissoes.ARQ); } },
     { label: 'Esquecer o que aprendi', click: () => { aprendiz.esquecer(); brain.reset(); } },
     { label: 'Abrir log', click: () => require('electron').shell.openPath(LOG_FILE) },
-    { label: 'Sair', click: () => { quitting = true; app.quit(); } },
+    // "Sair" é de propósito: avisa o vigia para não reabrir (o flag some no próximo início)
+    { label: 'Sair', click: () => { quitting = true; try { fs.writeFileSync(PARADO_FLAG, new Date().toISOString()); } catch {} app.quit(); } },
   ]));
   refresh();
   tray.on('click', () => trigger('tray'));
@@ -529,11 +539,14 @@ function falarArquivo(arq, tentativa = 0) {
   if (outstanding === 0) { endAfter = false; goIdle(); }
 }
 app.on('second-instance', (_e, argv) => {
+  if (argv.includes('--vigia')) return;            // vigia chegou atrasado: já estou rodando
   const a = argv.find(x => x.startsWith('--falar-arquivo='));
   if (a) return falarArquivo(a.slice('--falar-arquivo='.length).replace(/^"|"$/g, ''));
   trigger('atalho');
 });
 app.whenReady().then(() => {
+  // a voz tem prioridade no PC
+  try { require('os').setPriority(process.pid, require('os').constants.priority.PRIORITY_ABOVE_NORMAL); } catch {}
   createWindow();
   buildTray();
   if (!cfg.loginSet) { setLogin(true); cfg.loginSet = true; saveCfg(); }

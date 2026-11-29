@@ -39,6 +39,12 @@ def _limiar(nome, com_fala):
 ISCAS = ["fala", "fala comigo", "fala cara", "claro", "sobre", "obra", "ordem", "orla", "forte", "corpo", "norte", "porque"]
 GRAMATICA = list(dict.fromkeys([*NOMES, *("fala " + n for n in NOMES), *ISCAS, "[unk]"]))
 
+# alucinações típicas do Whisper em ruído/silêncio (não são fala do usuário)
+_ALUCINA = re.compile(r"^(obrigad[oa]|tchau|legenda|legendas|inscreva|amara|\.+|,|e aí|hmm+|ah+|uh+|um+|música|\[.*\]|\(.*\))[\s.!?,]*$", re.I)
+def _fala_real(t):
+    t = (t or "").strip()
+    return len(t) >= 3 and not _ALUCINA.match(t) and not re.search(r"legendas? (pela|por)|amara\.org|inscreva-se", t, re.I)
+
 out_lock = threading.Lock()
 def emit(**ev):
     with out_lock:
@@ -187,7 +193,20 @@ class Voz:
         self.listen_buf = None
         emit(ev="level", v=0)
         if not started:
-            return ""
+            # Escuta "vazia" pelo VAD de energia. Com ruído alto (chuva, ventilador) a voz não passa
+            # de ruído×2,8 e o pedido era perdido. Em vez de descartar, o Whisper (com o VAD Silero
+            # dele) confere o áudio: se tiver fala de verdade, vale.
+            pico = max((float(np.sqrt(np.mean(f * f))) for f in frames), default=0.0)
+            log(f"escuta vazia: ruído={noise:.0f} pico={pico:.0f} limiar={max(noise * 2.8, 350.0):.0f}")
+            if not frames or pico < noise * 1.3:
+                return ""
+            audio = np.concatenate(frames) / 32768.0
+            text = await asyncio.to_thread(self._transcribe, audio)
+            if not _fala_real(text):
+                log("escuta vazia conferida pelo whisper: nada", repr(text))
+                return ""
+            log("escuta vazia conferida pelo whisper: FALA", repr(text))
+            return text
         audio = np.concatenate(frames) / 32768.0
         text = await asyncio.to_thread(self._transcribe, audio)
         return text

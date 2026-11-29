@@ -3,7 +3,8 @@
 # Rodar de novo atualiza o código e mantém venv, modelos e dados (%APPDATA%\Orbe).
 param(
   [string]$Destino = (Join-Path $env:LOCALAPPDATA 'Orbe'),
-  [switch]$SemIniciar
+  [switch]$SemIniciar,
+  [switch]$SemVigia
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -91,6 +92,17 @@ if (-not (Test-Path (Join-Path $vosk 'final.mdl'))) {
 Passo 'Baixando/conferindo o modelo de transcrição (Whisper small, ~470 MB na primeira vez)'
 & $vpy -c "from faster_whisper import WhisperModel; WhisperModel('small', device='cpu', compute_type='int8', download_root=r'$modelos\whisper'); print('whisper ok')"
 if ($LASTEXITCODE) { Falha 'não consegui baixar o modelo Whisper' }
+
+# ---------- vigia: reabre o Orbe se ele sumir ----------
+if (-not $SemVigia) {
+  Passo 'Registrando o vigia (tarefa agendada "Orbe vigia", a cada minuto)'
+  $a = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Destino 'scriptsigia.ps1')`" -Destino `"$Destino`""
+  $t1 = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
+  $t2 = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+  $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+  $p = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
+  Register-ScheduledTask -TaskName 'Orbe vigia' -Description 'Reabre o Orbe (assistente de voz) se ele sumir.' -Action $a -Trigger $t1, $t2 -Settings $s -Principal $p -Force | Out-Null
+}
 
 # ---------- pronto ----------
 $electron = Join-Path $Destino 'app\node_modules\electron\dist\electron.exe'

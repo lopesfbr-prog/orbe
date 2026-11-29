@@ -41,6 +41,8 @@ sessão, o Orbe ficaria preso a ela e morreria quando ela fechasse. O script
 abre o Orbe pelo atalho do Menu Iniciar, via explorer, e ele fica independente.
 - Ligar ou reiniciar: `powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Orbe\scripts\iniciar.ps1"`
 - Desligar: o mesmo comando com `-SoParar` (pergunte antes), ou bandeja → Sair.
+  Os dois avisam o vigia (tarefa agendada "Orbe vigia") para não reabrir. Se o
+  Orbe só cair, o vigia o reabre em até 1 minuto.
 
 ## Configurar
 Edite `%APPDATA%\Orbe\orbe.json` e reinicie o Orbe:

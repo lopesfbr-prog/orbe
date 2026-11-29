@@ -93,5 +93,19 @@ O Orbe pode editar este código (cada edição é confirmada por voz) e chamar
   `explorer.exe`, para ele não ficar preso ao job do terminal ou da sessão que
   o lançou. `Start-Process` e `Win32_Process.Create` herdam o job.
 
+## Sempre de pé (0.2.1)
+- `scripts/vigia.ps1`, pela tarefa agendada "Orbe vigia" (a cada minuto e no
+  logon), reabre o Orbe pelo explorer com `--vigia` se ele não estiver
+  rodando. A segunda instância ignora `--vigia`.
+- `%APPDATA%\Orbe\parado.flag`, criado pelo "Sair" e pelo `iniciar.ps1
+  -SoParar` e apagado no início, impede o vigia de reabrir quem foi fechado de
+  propósito.
+- O instalador registra o vigia; `-SemVigia` pula. O desinstalador remove.
+- Se o renderer cair ou travar, a tela recarrega. O app e o `voz.py` rodam com
+  prioridade de CPU acima do normal.
+- Escuta "vazia" (o VAD de energia não viu fala, ex.: ruído alto) com pico ≥
+  ruído×1,3 vai para o Whisper, com VAD Silero e o filtro de alucinações
+  `_fala_real`. Se for fala real, vale.
+
 ## Registro de mudanças feitas pelo próprio Orbe
 (vazio)

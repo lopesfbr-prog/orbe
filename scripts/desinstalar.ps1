@@ -7,6 +7,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+Unregister-ScheduledTask -TaskName 'Orbe vigia' -Confirm:$false -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process -Filter "Name='electron.exe'" |
   Where-Object { $_.CommandLine -and $_.CommandLine -like "*$Destino*" } |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }

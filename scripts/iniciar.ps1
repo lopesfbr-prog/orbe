@@ -15,7 +15,11 @@ $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'Orbe.lnk'
 Get-CimInstance Win32_Process -Filter "Name='electron.exe'" |
   Where-Object { $_.CommandLine -and $_.CommandLine -like "*$app*" } |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-if ($SoParar) { 'Orbe parado'; exit 0 }
+if ($SoParar) {
+  $dados = Join-Path $env:APPDATA 'Orbe'; New-Item -ItemType Directory -Force $dados | Out-Null
+  Set-Content (Join-Path $dados 'parado.flag') (Get-Date -Format o)
+  'Orbe parado (o vigia não reabre até o próximo início)'; exit 0
+}
 if (-not (Test-Path $exe)) { 'Orbe não instalado'; exit 1 }
 Start-Sleep 2
 
