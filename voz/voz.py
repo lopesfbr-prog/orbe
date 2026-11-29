@@ -12,7 +12,7 @@ Modos do microfone:
   listen -> grava uma fala até ~0,8 s de silêncio e transcreve com faster-whisper
   off    -> microfone ignorado (ex.: enquanto o Orbe fala, para não ouvir a si mesmo)
 """
-import asyncio, base64, json, os, sys, threading, time
+import asyncio, base64, json, os, re, sys, threading, time, unicodedata
 
 import numpy as np
 import sounddevice as sd
@@ -26,6 +26,9 @@ WAKE = os.environ.get("ORBE_CHAMADA", "fala claudinho").strip().lower()
 APELIDO = os.environ.get("ORBE_APELIDO", "claudinho").strip().lower()
 TERMOS = os.environ.get("ORBE_TERMOS", "Claude, Chrome")
 # frases "isca": dão ao Vosk alternativas para não forçar tudo na frase de ativação
+def _norm(s):
+    return re.sub(r"[^a-z]", "", unicodedata.normalize("NFD", s.lower()).encode("ascii", "ignore").decode())
+APELIDO_NORM = _norm(APELIDO)
 GRAMATICA = list(dict.fromkeys([WAKE, APELIDO, *WAKE.split(), "fala comigo", "claro", "[unk]"]))
 
 out_lock = threading.Lock()
@@ -48,7 +51,8 @@ class Voz:
         self.listen_task = None
         self.vocab = ""              # vocabulário aprendido (vem do aprendiz)
         import collections
-        self.ring = collections.deque(maxlen=34)   # ~1 s de áudio
+        self.ring = collections.deque(maxlen=100)  # ~3 s de áudio (o preroll usa só o último ~1 s)
+        self.conferindo = False
 
     # ---------- modelos ----------
     def load(self):
@@ -94,10 +98,36 @@ class Voz:
                 self.mode = "off"
                 self._new_vosk()
                 emit(ev="wake")
+            elif text in (APELIDO, WAKE, *WAKE.split()[:-1]) and conf >= 0.5 and not self.conferindo:
+                # duvidoso: o 1º chamado depois de silêncio vem cortado pelo filtro do microfone
+                # (0,63–0,83 em testes reais, sempre chamada real). Confere com o Whisper em vez de descartar.
+                self.conferindo = True
+                audio = np.concatenate([np.frombuffer(b, dtype=np.int16) for b in self.ring]).astype(np.float32) / 32768.0
+                asyncio.get_running_loop().create_task(self._conferir(audio))
         else:
             p = json.loads(self.vosk.PartialResult()).get("partial", "")
             if len(p) > 40:          # partial longo demais = conversa de fundo; zera
                 self._new_vosk()
+
+    def _transcrever_curto(self, audio):
+        # com a dica no prompt o Whisper acerta o apelido e não o inventa em falas parecidas ou silêncio
+        segs, _ = self.whisper.transcribe(audio, language="pt", beam_size=1, vad_filter=False,
+                                          condition_on_previous_text=False, initial_prompt=APELIDO.title() + ".")
+        return " ".join(s.text.strip() for s in segs).strip()
+
+    async def _conferir(self, audio):
+        try:
+            t = await asyncio.to_thread(self._transcrever_curto, audio)
+            ok = APELIDO_NORM in _norm(t)
+            log("wake conferido pelo whisper:", repr(t), "→", "aceito" if ok else "recusado")
+            if ok and self.mode == "wake":
+                self.mode = "off"
+                self._new_vosk()
+                emit(ev="wake")
+        except Exception as e:
+            log("wake conferir erro:", e)
+        finally:
+            self.conferindo = False
 
     # ---------- escuta de uma fala ----------
     async def listen(self, timeout=6.0, max_len=25.0, silence_end=800, preroll=False):
@@ -111,7 +141,7 @@ class Voz:
         silence_ms = 0
         t0 = time.monotonic()
         idx = 0
-        frames = [np.frombuffer(b, dtype=np.int16).astype(np.float32) for b in list(self.ring)] if preroll else []
+        frames = [np.frombuffer(b, dtype=np.int16).astype(np.float32) for b in list(self.ring)[-34:]] if preroll else []
         if preroll:
             emit(ev="speech")
         while True:
