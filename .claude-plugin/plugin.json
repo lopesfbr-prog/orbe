@@ -1,11 +1,11 @@
 {
   "name": "orbe",
-  "description": "Orbe: assistente de voz para Windows em forma de orbe de névoa luminosa. O Claude Code é o cérebro; ele ouve \"Fala Claudinho\", responde falando, abre apps, sites e sessões do Claude e aprende o seu jeito.",
-  "version": "0.1.0",
+  "description": "Orbe: assistente de voz para Windows em forma de orbe de névoa luminosa. O Claude Code é o cérebro; ele ouve \"Orbe\" ou \"Claudinho\", responde falando, abre apps, sites e sessões do Claude e aprende o seu jeito.",
+  "version": "0.2.0",
   "author": { "name": "lopesfbr-prog" },
   "homepage": "https://github.com/lopesfbr-prog/orbe",
   "repository": "https://github.com/lopesfbr-prog/orbe",
   "license": "MIT",
   "keywords": ["voz", "assistente", "windows", "electron", "pt-BR", "siri"],
-  "skills": ["./skills/orbe"]
+  "skills": ["./skills/orbe", "./skills/resumo"]
 }

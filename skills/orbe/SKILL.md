@@ -26,7 +26,9 @@ instalado.
    `powershell -NoProfile -ExecutionPolicy Bypass -File "<plugin>\scripts\instalar.ps1"`
 3. Se faltar um pré-requisito, o script diz qual e como instalar. Repasse ao
    usuário e não instale programas por conta própria sem ele pedir.
-4. Ao terminar, explique: Ctrl+Alt+Espaço, clique no orbe ou "Fala Claudinho".
+4. Ao terminar, explique: Ctrl+Alt+Espaço, clique no orbe, ou diga "Orbe" ou
+   "Claudinho" (com ou sem "Fala"). Fale também do `/orbe:resumo`, que faz o
+   Orbe falar um resumo da última resposta do Claude Code.
    Ele leva ~20 s para carregar a voz. Ícone na bandeja com as opções.
 
 Atualizar é rodar o mesmo script: troca o código e mantém modelos e dados.
@@ -34,17 +36,18 @@ Avise que isso desfaz mudanças que o próprio Orbe tenha feito no código
 instalado (a auto-melhoria por voz edita `%LOCALAPPDATA%\Orbe`).
 
 ## Ligar / desligar
-- Ligar: `Start-Process "$env:LOCALAPPDATA\Orbe\app\node_modules\electron\dist\electron.exe" -ArgumentList "`"$env:LOCALAPPDATA\Orbe\app`""`
-- Desligar: menu da bandeja → Sair. Ou finalize os `electron.exe` cuja linha
-  de comando contém `\Orbe\app` (pergunte antes).
+Sempre pelo script, nunca com `Start-Process` direto. Lançado de dentro desta
+sessão, o Orbe ficaria preso a ela e morreria quando ela fechasse. O script
+abre o Orbe pelo atalho do Menu Iniciar, via explorer, e ele fica independente.
+- Ligar ou reiniciar: `powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Orbe\scripts\iniciar.ps1"`
+- Desligar: o mesmo comando com `-SoParar` (pergunte antes), ou bandeja → Sair.
 
 ## Configurar
 Edite `%APPDATA%\Orbe\orbe.json` e reinicie o Orbe:
 
 | Chave | Padrão | O que faz |
 |---|---|---|
-| `chamada` | `fala claudinho` | frase de ativação (palavras do vocabulário do Vosk pt) |
-| `apelido` | `claudinho` | só o apelido também ativa |
+| `nomes` | `["claudinho", "orbe"]` | nomes que chamam o Orbe, sozinhos ou com "fala" antes (palavras do vocabulário do Vosk pt) |
 | `wakeWord` | `true` | ouvir a frase de ativação |
 | `atalho` | `Control+Alt+Space` | atalho global (formato Electron) |
 | `voz` | `pt-BR-AntonioNeural` | voz do edge-tts (ex.: `pt-BR-FranciscaNeural`, `pt-BR-ThalitaMultilingualNeural`) |
@@ -53,6 +56,7 @@ Edite `%APPDATA%\Orbe\orbe.json` e reinicie o Orbe:
 | `termos` | `Claude, Chrome` | nomes que ajudam a transcrição |
 | `subir` | `240` | px acima do canto inferior direito |
 | `loginGreeting` | `true` | saudação ao entrar no Windows |
+| `memMin` / `memAlvo` | `800` / `1500` | MB livres: abaixo de `memMin`, fecha processos de fundo sem janela até `memAlvo` |
 | `claude` | (auto) | caminho do `claude.exe`, se não estiver no PATH |
 
 A palavra de ativação precisa existir no modelo Vosk pt; palavras inventadas

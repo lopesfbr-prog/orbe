@@ -8,7 +8,7 @@ Protocolo: JSON por linha.
                      {"ev":"audio","id":1,"b64":"..."} (mp3) | {"ev":"error","msg":"..."}
 
 Modos do microfone:
-  wake   -> Vosk com gramática restrita, só reage à frase de ativação (ORBE_CHAMADA / ORBE_APELIDO)
+  wake   -> Vosk com gramática restrita, só reage aos nomes de ativação (ORBE_NOMES), com ou sem "fala"
   listen -> grava uma fala até ~0,8 s de silêncio e transcreve com faster-whisper
   off    -> microfone ignorado (ex.: enquanto o Orbe fala, para não ouvir a si mesmo)
 """
@@ -22,14 +22,22 @@ MODELOS = os.environ.get("ORBE_MODELOS") or os.path.join(BASE, "modelos")
 SR = 16000
 BLOCK = 480                     # 30 ms
 VOZ = os.environ.get("ORBE_VOZ", "pt-BR-AntonioNeural")
-WAKE = os.environ.get("ORBE_CHAMADA", "fala claudinho").strip().lower()
-APELIDO = os.environ.get("ORBE_APELIDO", "claudinho").strip().lower()
 TERMOS = os.environ.get("ORBE_TERMOS", "Claude, Chrome")
-# frases "isca": dão ao Vosk alternativas para não forçar tudo na frase de ativação
+# nomes que chamam o Orbe (cada um sozinho ou com "fala" antes). Precisam existir no vocabulário do Vosk pt.
+NOMES = [n.strip().lower() for n in os.environ.get("ORBE_NOMES", "claudinho,orbe").split(",") if n.strip()]
+
 def _norm(s):
     return re.sub(r"[^a-z]", "", unicodedata.normalize("NFD", s.lower()).encode("ascii", "ignore").decode())
-APELIDO_NORM = _norm(APELIDO)
-GRAMATICA = list(dict.fromkeys([WAKE, APELIDO, *WAKE.split(), "fala comigo", "claro", "[unk]"]))
+
+# limiar para atender direto; nome curto (orbe) confunde mais, exige mais
+def _limiar(nome, com_fala):
+    curto = len(nome) <= 5
+    return (0.8 if curto else 0.75) if com_fala else (0.9 if curto else 0.85)
+
+# frases "isca": dão ao Vosk alternativas para não forçar qualquer fala num nome.
+# (testado em 29/11/2026: "sobre", "obra", "ordem", "orla", "forte" deixaram de virar "orbe")
+ISCAS = ["fala", "fala comigo", "fala cara", "claro", "sobre", "obra", "ordem", "orla", "forte", "corpo", "norte", "porque"]
+GRAMATICA = list(dict.fromkeys([*NOMES, *("fala " + n for n in NOMES), *ISCAS, "[unk]"]))
 
 out_lock = threading.Lock()
 def emit(**ev):
@@ -91,34 +99,37 @@ class Voz:
             text = r.get("text", "")
             if text:
                 log("wake ouviu:", text, [round(w.get("conf", 0), 2) for w in words])
-            # frase inteira, ou só o apelido (filtros de microfone às vezes cortam o começo da fala)
+            # "fala <nome>" ou só "<nome>" (filtros de microfone às vezes cortam o começo da fala)
             conf = min((w.get("conf", 0) for w in words), default=0)
-            if (text == WAKE and conf >= 0.75) or (text == APELIDO and conf >= 0.85):
+            com_fala = text.startswith("fala ")
+            nome = text[5:] if com_fala else text
+            if nome in NOMES and conf >= _limiar(nome, com_fala):
                 log("wake:", words)
                 self.mode = "off"
                 self._new_vosk()
                 emit(ev="wake")
-            elif text in (APELIDO, WAKE, *WAKE.split()[:-1]) and conf >= 0.5 and not self.conferindo:
+            elif (nome in NOMES or text == "fala") and conf >= 0.5 and not self.conferindo:
                 # duvidoso: o 1º chamado depois de silêncio vem cortado pelo filtro do microfone
                 # (0,63–0,83 em testes reais, sempre chamada real). Confere com o Whisper em vez de descartar.
+                # "fala" sozinho: o nome pode ter sido cortado; confere todos.
                 self.conferindo = True
                 audio = np.concatenate([np.frombuffer(b, dtype=np.int16) for b in self.ring]).astype(np.float32) / 32768.0
-                asyncio.get_running_loop().create_task(self._conferir(audio))
+                asyncio.get_running_loop().create_task(self._conferir(audio, [nome] if nome in NOMES else NOMES))
         else:
             p = json.loads(self.vosk.PartialResult()).get("partial", "")
             if len(p) > 40:          # partial longo demais = conversa de fundo; zera
                 self._new_vosk()
 
-    def _transcrever_curto(self, audio):
-        # com a dica no prompt o Whisper acerta o apelido e não o inventa em falas parecidas ou silêncio
+    def _transcrever_curto(self, audio, dica):
+        # com o nome como dica no prompt o Whisper acerta o nome e não o inventa em falas parecidas ou silêncio
         segs, _ = self.whisper.transcribe(audio, language="pt", beam_size=1, vad_filter=False,
-                                          condition_on_previous_text=False, initial_prompt=APELIDO.title() + ".")
+                                          condition_on_previous_text=False, initial_prompt=dica)
         return " ".join(s.text.strip() for s in segs).strip()
 
-    async def _conferir(self, audio):
+    async def _conferir(self, audio, nomes):
         try:
-            t = await asyncio.to_thread(self._transcrever_curto, audio)
-            ok = APELIDO_NORM in _norm(t)
+            t = await asyncio.to_thread(self._transcrever_curto, audio, ", ".join(n.title() for n in nomes) + ".")
+            ok = any(_norm(n) in _norm(t) for n in nomes)
             log("wake conferido pelo whisper:", repr(t), "→", "aceito" if ok else "recusado")
             if ok and self.mode == "wake":
                 self.mode = "off"
@@ -187,7 +198,7 @@ class Voz:
             termos = self.vocab + ", " + termos
         segs, _ = self.whisper.transcribe(
             audio, language="pt", beam_size=1, vad_filter=True,
-            initial_prompt=f"Conversa com o {APELIDO.title()}. Termos: {termos[:600]}.")
+            initial_prompt=f"Conversa com o {NOMES[0].title() if NOMES else 'Claude'}. Termos: {termos[:600]}.")
         return " ".join(s.text.strip() for s in segs).strip()
 
     async def run_listen(self, timeout, max_len=25.0, silence_end=800, preroll=False):

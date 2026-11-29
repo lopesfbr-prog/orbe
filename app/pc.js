@@ -100,6 +100,7 @@ function descrever(acao, a) {
     case 'abrir_site': return { q: `Posso abrir ${a.descricao || 'o site'}${a.navegador ? ' no ' + a.navegador : ''}?`, detail: a.url };
     case 'abrir_caminho': return { q: `Posso abrir ${path.basename(a.caminho) || a.caminho}?`, detail: a.caminho };
     case 'abrir_sessao_claude': return { q: `Posso abrir uma sessão do Claude na pasta ${a.pasta || 'raiz'}${a.pedido ? ', já com o pedido' : ''}?`, detail: `wt → claude em ${a.pasta || RAIZ}${a.pedido ? '\n' + a.pedido : ''}` };
+    case 'fechar_app': return { q: a.forcar ? `Posso forçar ${a.descricao || a.processo} a fechar?` : `Posso fechar ${a.descricao || a.processo}?`, detail: `fechar ${a.processo}${a.forcar ? ' (forçado)' : ''}` };
   }
   return null;
 }
@@ -181,6 +182,19 @@ async function criarServidor(hooks = {}) {
         { acao: z.enum(['abrir_app', 'abrir_site', 'abrir_caminho', 'abrir_sessao_claude']), alvo: z.string().optional() },
         async ({ acao, alvo }) => { const n = permissoes.revogar(acao, alvo || ''); return n ? ok(`removidas ${n}`) : erro('não havia essa permissão'); },
         { alwaysLoad: true }),
+      tool('memoria', 'Mostra a memória livre do PC e os apps abertos (com janela) que mais consomem. Use antes de pedidos pesados (abrir app grande, várias abas, rodar build, vídeo) para ver se há recurso.', {},
+        async () => {
+          const s = await require('./recursos').situacao();
+          return ok(`livre: ${s.livreMB} MB de ${s.totalMB} MB\napps abertos que mais gastam:\n` + s.apps.map(a => `- ${a.processo} (${a.mb} MB)${a.titulo ? ': ' + a.titulo.slice(0, 60) : ''}`).join('\n'));
+        }, { alwaysLoad: true }),
+      tool('fechar_app', 'Fecha um app aberto educadamente (como clicar no X: o app pode pedir para salvar). forcar=true só se o usuário mandar forçar ou o app não fechar.',
+        { processo: z.string().describe('nome do processo, ex.: "brave", "EXCEL"'), descricao: z.string().optional().describe('nome falado, ex.: "o Brave"'), forcar: z.boolean().optional() },
+        async ({ processo, forcar }) => {
+          const r = await require('./recursos').fecharApp(processo, !!forcar);
+          if (r === 'fechado' || r.startsWith('forcado')) return ok(`${processo}: ${r}`);
+          if (r === 'nenhum') return erro(`nenhum ${processo} aberto`);
+          return erro(`${processo} continua aberto (talvez pedindo para salvar): ${r}`);
+        }, { alwaysLoad: true }),
       tool('trazer_para_frente', 'Traz para a frente a janela de um app já aberto (ou que você acabou de abrir por PowerShell), pelo nome do processo e/ou parte do título. Ex.: {titulo:"Excel"}.',
         { processo: z.string().optional(), titulo: z.string().optional() },
         async ({ processo, titulo }) => (await trazerFrente({ processo, titulo })) ? ok('janela na frente') : erro('não achei a janela ou o Windows não deixou'),
@@ -244,5 +258,5 @@ async function criarServidor(hooks = {}) {
 }
 
 // liberadas sem confirmação: consulta, entrada de texto/soletração e gestão das permissões de abrir
-const LEITURA = ['trazer_para_frente', 'listar_apps', 'listar_pastas', 'pedir_texto', 'ouvir_soletrado', 'listar_permissoes', 'liberar_sempre', 'revogar_permissao'].map(n => 'mcp__pc__' + n);
+const LEITURA = ['memoria', 'trazer_para_frente','listar_apps', 'listar_pastas', 'pedir_texto', 'ouvir_soletrado', 'listar_permissoes', 'liberar_sempre', 'revogar_permissao'].map(n => 'mcp__pc__' + n);
 module.exports = { criarServidor, descrever, LEITURA, acharApp, acharPasta, soletrar };

@@ -16,7 +16,7 @@ registra aqui o que mudou.
   - STT: faster-whisper `small` int8, com `initial_prompt` de termos e vocabulário aprendido.
   - TTS: edge-tts (`ORBE_VOZ`), rate +6%.
 - `app/` (Electron 45 + `@anthropic-ai/claude-agent-sdk`):
-  - `config.js`: `%APPDATA%\Orbe\orbe.json`, caminhos, localização do `claude.exe`, regex da chamada.
+  - `config.js`: `%APPDATA%\Orbe\orbe.json`, caminhos, localização do `claude.exe`, regex da chamada (`nomes`).
   - `main.js`: janela transparente sem foco e click-through fora do orbe,
     bandeja, atalho, autostart, fila ordenada de TTS, quebra em frases, fases da
     conversa, confirmação falada e interrupção.
@@ -68,6 +68,30 @@ O Orbe pode editar este código (cada edição é confirmada por voz) e chamar
 - As notificações do Windows ficam numa camada que app comum não ultrapassa
   (exigiria UIAccess); por isso o orbe fica `subir` px acima do canto.
 - Sem TTS offline: se o edge-tts cair, o Orbe fica mudo.
+
+## Ativação (0.2)
+- `nomes` (padrão claudinho e orbe): cada um sozinho ou com "fala".
+  - Limiar direto: 0,85 sozinho e 0,75 com "fala". Nome curto (≤ 5 letras) é
+    mais exigente: 0,9 e 0,8.
+  - Entre 0,5 e o limiar, o Whisper confere os últimos ~3 s com o nome como dica.
+- Palavras-isca na gramática (sobre, obra, ordem, orla, forte…) impedem o Vosk
+  de forçar falas parecidas num nome curto.
+
+## Memória (0.2)
+- `recursos.js`: se `os.freemem()` < `memMin`, fecha **só** processos sem
+  janela, numa lista fechada: companheiros de fundo, navegadores e apps
+  residentes sem janela e, por último, sync de nuvem. Depois anuncia o que
+  fechou.
+- Pedido pesado: o prompt manda consultar `mcp__pc__memoria` e perguntar o que
+  fechar (`mcp__pc__fechar_app`, educado; `forcar` só se mandarem).
+
+## Resumo falado e independência (0.2)
+- `scripts/falar.ps1` abre uma segunda instância com `--falar-arquivo=<txt>`, e
+  o `falarArquivo()` do `main.js` fala o texto. Sem o Orbe, usa edge-tts direto.
+  Quem chama é a skill `/orbe:resumo`.
+- `scripts/iniciar.ps1` abre o Orbe pelo atalho do Menu Iniciar via
+  `explorer.exe`, para ele não ficar preso ao job do terminal ou da sessão que
+  o lançou. `Start-Process` e `Win32_Process.Create` herdam o job.
 
 ## Registro de mudanças feitas pelo próprio Orbe
 (vazio)

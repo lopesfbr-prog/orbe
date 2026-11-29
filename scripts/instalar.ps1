@@ -45,7 +45,7 @@ if ($rodando) { Passo 'Fechando o Orbe que está rodando'; $rodando | ForEach-Ob
 # ---------- copia o código ----------
 Passo "Copiando o código para $Destino"
 New-Item -ItemType Directory -Force $Destino | Out-Null
-foreach ($d in 'app', 'ui', 'voz') {
+foreach ($d in 'app', 'ui', 'voz', 'scripts') {
   robocopy (Join-Path $Origem $d) (Join-Path $Destino $d) /E /NFL /NDL /NJH /NJS /NP /XD node_modules .venv modelos __pycache__ | Out-Null
   if ($LASTEXITCODE -ge 8) { Falha "falha ao copiar $d" }
 }
@@ -95,8 +95,9 @@ if ($LASTEXITCODE) { Falha 'não consegui baixar o modelo Whisper' }
 # ---------- pronto ----------
 $electron = Join-Path $Destino 'app\node_modules\electron\dist\electron.exe'
 Write-Host "`nOrbe instalado em $Destino" -ForegroundColor Green
-Write-Host 'Atalho: Ctrl+Alt+Espaço · Voz: "Fala Claudinho" · Config: %APPDATA%\Orbe\orbe.json'
+Write-Host 'Atalho: Ctrl+Alt+Espaço · Voz: "Orbe" ou "Claudinho" · Config: %APPDATA%\Orbe\orbe.json'
 if (-not $SemIniciar) {
-  Start-Process $electron -ArgumentList "`"$(Join-Path $Destino 'app')`""
-  Write-Host 'Orbe iniciado (carrega a voz em ~20 s). Ele também passa a abrir com o Windows.'
+  # pelo explorer (atalho no Menu Iniciar): o Orbe não fica preso a este terminal/sessão
+  & (Join-Path $Destino 'scripts\iniciar.ps1') -Destino $Destino
+  Write-Host 'Carrega a voz em ~20 s. Ele também passa a abrir com o Windows.'
 }

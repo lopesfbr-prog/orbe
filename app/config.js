@@ -14,8 +14,7 @@ const CODIGO = path.resolve(__dirname, '..');   // onde o Orbe está instalado (
 const ARQ = path.join(DADOS, 'orbe.json');
 
 const PADRAO = {
-  chamada: 'fala claudinho',   // frase completa de ativação (as palavras precisam existir no modelo Vosk pt)
-  apelido: 'claudinho',        // só o apelido também ativa (confiança maior)
+  nomes: ['claudinho', 'orbe'], // chamam o Orbe, sozinhos ou com "fala" antes (precisam existir no Vosk pt)
   wakeWord: true,              // ouvir a frase de ativação
   atalho: 'Control+Alt+Space',
   voz: 'pt-BR-AntonioNeural',  // qualquer voz pt-BR do edge-tts (ex.: pt-BR-FranciscaNeural)
@@ -24,11 +23,16 @@ const PADRAO = {
   termos: 'Claude, Chrome',    // nomes que ajudam a transcrição
   subir: 240,                  // px acima do canto inferior direito (fica fora das notificações)
   loginGreeting: true,
+  memMin: 800,                 // MB livres abaixo disso: fecha processos de fundo sem janela
+  memAlvo: 1500,               // ...até chegar a isto
 };
 
 function ler() {
   let c = {};
   try { c = JSON.parse(fs.readFileSync(ARQ, 'utf8')); } catch {}
+  // config da 0.1 (apelido único) continua valendo
+  if (!c.nomes && c.apelido) c.nomes = [c.apelido];
+  delete c.apelido; delete c.chamada;
   return { ...PADRAO, ...c };
 }
 const cfg = ler();
@@ -47,13 +51,14 @@ function claudeExe() {
 }
 
 const escRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-// regex que casa "(fala) claudinho" no começo de uma fala normalizada (sem acentos)
+// regex que casa "(fala) <nome>" no começo de uma fala normalizada (sem acentos)
 const semAcento = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 function reChamada(flags = '') {
-  const ap = escRe(semAcento(cfg.apelido));
-  const ini = semAcento(cfg.chamada).split(' ').slice(0, -1).map(escRe).join('\\s*,?\\s*');
-  return new RegExp(`^\\s*${ini ? `(${ini}\\s*,?\\s*)?` : ''}${ap}\\b[\\s,.!?]*`, flags);
+  const nomes = cfg.nomes.map(n => escRe(semAcento(n))).join('|');
+  return new RegExp(`^\\s*(fala\\s*,?\\s*)?(${nomes})\\b[\\s,.!?]*`, flags);
 }
-const Apelido = () => cfg.apelido.charAt(0).toUpperCase() + cfg.apelido.slice(1);
+const cap = (n) => n.charAt(0).toUpperCase() + n.slice(1);
+const Apelido = () => cap(cfg.nomes[0] || 'Claude');
+const Nomes = () => cfg.nomes.map(n => `"${cap(n)}"`).join(' ou ');   // "Claudinho" ou "Orbe"
 
-module.exports = { cfg, salvar, DADOS, CODIGO, claudeExe, reChamada, Apelido, semAcento };
+module.exports = { cfg, salvar, DADOS, CODIGO, claudeExe, reChamada, Apelido, Nomes, semAcento };

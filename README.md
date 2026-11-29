@@ -1,7 +1,7 @@
 # Orbe
 
 **O Claude Code com voz, no seu Windows.** Um orbe de névoa luminosa no canto da
-tela, inspirado no estilo da Siri. Você chama com **"Fala Claudinho"** ou
+tela, inspirado no estilo da Siri. Você chama com **"Orbe"**, **"Claudinho"** ou
 **Ctrl+Alt+Espaço**, conversa em português e ele responde falando. Ele também
 abre apps, sites e sessões do Claude Code, mexe no notebook quando você manda e
 aprende o seu jeito com o tempo.
@@ -10,7 +10,10 @@ aprende o seu jeito com o tempo.
 > (assinatura); não precisa de API key.
 
 ## O que ele faz
-- **Ouve sempre.** Ativa por voz ("Fala Claudinho" ou só "Claudinho"), pelo atalho ou clicando no orbe.
+- **Ouve sempre.** Ativa por voz ("Orbe" ou "Claudinho", com ou sem "Fala"), pelo atalho ou clicando no orbe. Chamada duvidosa, como o primeiro "Orbe" depois de um silêncio, é conferida pelo Whisper em vez de ser descartada.
+- **A voz tem prioridade.** Faltou memória: ele fecha sozinho o que roda escondido (Phone Link, Copilot, widgets, navegador sem janela) e avisa. Nada com janela aberta é fechado sem perguntar. Pedido pesado demais: ele pergunta o que você quer fechar.
+- **`/orbe:resumo`:** no Claude Code, faz o Orbe falar um resumo curto da última resposta, para quem não quer ler textão.
+- **Independente.** Roda sozinho, aberto pelo Windows. Não depende de nenhuma sessão do Claude Code ficar aberta.
 - **Fala com voz neural.** Começa a falar na primeira frase, enquanto o resto ainda está sendo pensado.
 - **Pode ser interrompido.** Falar por cima corta a voz na hora e ele ouve o novo pedido (com cancelamento de eco).
 - **Age no PC.** Abre aplicativos, sites (no navegador que você pedir), pastas e sessões do Claude Code no Windows Terminal, e traz a janela para a frente. Qualquer outra coisa, ele faz pelo PowerShell.
@@ -53,8 +56,10 @@ Para atualizar, rode o instalador de novo.
 ## Usando
 | Você diz | Ele faz |
 |---|---|
-| "Fala Claudinho, abre o Excel" | abre o Excel e traz para a frente |
-| "Claudinho, abre o YouTube no Chrome" | abre o site no Chrome |
+| "Orbe" (espera aparecer) "abre o Excel" | abre o Excel e traz para a frente |
+| "Fala, Claudinho" … "abre o YouTube no Chrome" | abre o site no Chrome |
+| "Tô sem memória? Abre o Photoshop" | confere a memória e, se faltar, pergunta o que fechar |
+| `/orbe:resumo` (digitado no Claude Code) | o Orbe fala o resumo da última resposta |
 | "Abre uma sessão do Claude na pasta projetos" | abre o Windows Terminal com o `claude` lá |
 | "Quanto de espaço tem no disco C?" | consulta e responde em uma frase |
 | "Pode sempre abrir o Chrome sem perguntar" | grava a permissão |
@@ -76,8 +81,7 @@ Fica em `%APPDATA%\Orbe\orbe.json`. Depois de editar, reinicie o Orbe pela bande
 
 ```json
 {
-  "chamada": "fala claudinho",
-  "apelido": "claudinho",
+  "nomes": ["claudinho", "orbe"],
   "voz": "pt-BR-AntonioNeural",
   "modelo": "sonnet",
   "workspace": "C:\\Users\\voce\\projetos",
@@ -86,7 +90,8 @@ Fica em `%APPDATA%\Orbe\orbe.json`. Depois de editar, reinicie o Orbe pela bande
   "subir": 240
 }
 ```
-- **`chamada` / `apelido`**: a frase de ativação. As palavras precisam existir no vocabulário do modelo Vosk em português.
+- **`nomes`**: como você chama o Orbe, sozinho ou com "Fala" antes. As palavras precisam existir no vocabulário do modelo Vosk em português.
+- **`memMin` / `memAlvo`** (padrão 800 / 1500 MB): abaixo de `memMin` livres, ele fecha processos de fundo até chegar a `memAlvo`.
 - **`voz`**: qualquer voz pt-BR do edge-tts, por exemplo `pt-BR-FranciscaNeural`.
 - **`workspace`**: a pasta onde o Claude trabalha e abre sessões. Se ela tiver um `CLAUDE.md` com uma tabela `| \`pasta\` | descrição |`, dá para abrir sessões pelo assunto ("abre uma sessão do financeiro").
 

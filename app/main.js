@@ -11,7 +11,7 @@ const { Aprendiz, PERFIL_MD } = require('./aprendiz');
 
 const VOZ_DIR = path.join(__dirname, '..', 'voz');
 const PY = path.join(VOZ_DIR, '.venv', 'Scripts', 'python.exe');
-const { cfg, salvar, DADOS, reChamada, semAcento } = require('./config');
+const { cfg, salvar, DADOS, reChamada, semAcento, Nomes } = require('./config');
 const HOTKEY = cfg.atalho;
 const LOG_FILE = path.join(DADOS, 'orbe.log');
 const W = 440, H = 340;
@@ -70,7 +70,7 @@ function hideOrbSoon(ms = 2500) {
 let voz, vozReady = false;
 const vozWaiters = { text: null };
 function startVoz() {
-  voz = spawn(PY, ['-u', path.join(VOZ_DIR, 'voz.py')], { cwd: VOZ_DIR, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', ORBE_CHAMADA: cfg.chamada, ORBE_APELIDO: cfg.apelido, ORBE_VOZ: cfg.voz, ORBE_TERMOS: cfg.termos }  });
+  voz = spawn(PY, ['-u', path.join(VOZ_DIR, 'voz.py')], { cwd: VOZ_DIR, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', ORBE_NOMES: cfg.nomes.join(','), ORBE_VOZ: cfg.voz, ORBE_TERMOS: cfg.termos }  });
   readline.createInterface({ input: voz.stdout }).on('line', (l) => { try { onVoz(JSON.parse(l)); } catch (e) { log('voz linha inválida', l); } });
   readline.createInterface({ input: voz.stderr }).on('line', (l) => log('voz:', l));
   voz.on('exit', (c) => { log('voz saiu', c); vozReady = false; if (!quitting) setTimeout(startVoz, 3000); });
@@ -82,8 +82,8 @@ function onVoz(e) {
   switch (e.ev) {
     case 'ready': vozReady = true; log('voz pronta'); onVozReady(); break;
     case 'wake':
-      // ignora se foi o próprio Orbe dizendo o apelido há pouco (ele escuta enquanto fala)
-      if (falados.some(f => Date.now() - f.t < 8000 && semAcento(f.text).includes(semAcento(cfg.apelido)))) { log('wake ignorado: eco da própria voz'); wakeOn(); break; }
+      // ignora se foi o próprio Orbe dizendo um dos nomes há pouco (ele escuta enquanto fala)
+      if (falados.some(f => Date.now() - f.t < 8000 && cfg.nomes.some(n => new RegExp(`\\b${semAcento(n)}\\b`).test(semAcento(f.text))))) { log('wake ignorado: eco da própria voz'); wakeOn(); break; }
       trigger('voz'); break;
     case 'level': ui('level', e.v); break;
     case 'speech': ui('caption', { who: 'user', text: '…' }); break;
@@ -334,7 +334,7 @@ function pedirTexto(pergunta) {
 async function reiniciar() {
   const { execFileSync } = require('child_process');
   const erros = [];
-  const js = ['main.js', 'config.js', 'brain.js', 'pc.js', 'aprendiz.js', 'permissoes.js', 'classificador.js', 'preload.js', 'preload-entrada.js', 'renderer/app.js', 'renderer/entrada.js', '../ui/orb.js'];
+  const js = ['main.js', 'config.js', 'brain.js', 'pc.js', 'aprendiz.js', 'permissoes.js', 'classificador.js', 'recursos.js', 'preload.js', 'preload-entrada.js', 'renderer/app.js', 'renderer/entrada.js', '../ui/orb.js'];
   for (const f of js) {
     const p = path.join(__dirname, f);
     if (!fs.existsSync(p)) continue;
@@ -403,7 +403,39 @@ function onUserText(raw) {
   pedidosRecentes = [...pedidosRecentes, text].slice(-3);
   ui('caption', { who: 'user', text });
   setPhase('thinking'); firstChunk = true; sbuf = ''; turnOpen = true;
-  brain.send(text).catch(e => brain.emit('error', e));
+  const enviar = () => brain.send(text).catch(e => brain.emit('error', e));
+  const lib = garantirMemoria();
+  if (lib) lib.then(() => { anunciarLiberacao(); enviar(); });
+  else { anunciarLiberacao(); enviar(); }
+}
+
+// ---------- memória: o comando de voz tem prioridade ----------
+// Pouca memória livre -> fecha sozinho o menos significante (processos de fundo sem janela)
+// e avisa depois. O que tem janela aberta nunca é fechado sem perguntar.
+const recursos = require('./recursos');
+let liberando = null, liberacaoPendente = null;
+function garantirMemoria() {
+  if (liberando) return liberando;
+  const livre = recursos.livreMB();
+  if (livre >= cfg.memMin) return null;
+  log('memória baixa:', livre, 'MB livres — liberando');
+  liberando = recursos.liberar(cfg.memAlvo).then((r) => {
+    log('memória liberada:', r.antes, '→', r.depois, 'MB; fechei', r.fechados.map(f => `${f.nome}(${f.mb}MB)`).join(', ') || 'nada');
+    if (r.fechados.length) {
+      liberacaoPendente = r;
+      aprendiz.registrar('evento', 'fechou processos de fundo por falta de memória', { detalhe: r.fechados.map(f => f.nome).join(', ') });
+    }
+    return r;
+  }).catch((e) => { log('liberar memória erro', e?.message || e); return null; })
+    .finally(() => { liberando = null; });
+  return liberando;
+}
+function anunciarLiberacao() {
+  const r = liberacaoPendente; liberacaoPendente = null;
+  if (!r) return;
+  const nomes = [...new Set(r.fechados.map(f => recursos.falado(f.nome)))];
+  const lista = nomes.length > 1 ? nomes.slice(0, -1).join(', ') + ' e ' + nomes.at(-1) : nomes[0];
+  say(`Tava sem memória, então fechei ${lista}.`);
 }
 let endAfter = false;
 function afterSpeech() {
@@ -413,7 +445,7 @@ function afterSpeech() {
 }
 function trigger(src) {
   log('gatilho', src, 'fase', phase);
-  if (phase === 'idle') { vozCmd({ cmd: 'off' }); ui('caption', null); return listen(false); }
+  if (phase === 'idle') { garantirMemoria(); vozCmd({ cmd: 'off' }); ui('caption', null); return listen(false); }
   if (phase === 'listening') { vozCmd({ cmd: 'off' }); vozWaiters.text?.(''); vozWaiters.text = null; turnOpen = false; return goIdle(); }
   // pensando / falando / confirmando -> interrompe e escuta
   aprendiz.registrar('evento', phase === 'speaking' ? 'interrompeu a resposta falada' : 'interrompeu enquanto pensava');
@@ -441,11 +473,11 @@ let greeted = false;
 function buildTray() {
   const img = nativeImage.createFromPath(path.join(__dirname, 'icone.png')).resize({ width: 16, height: 16 });
   tray = new Tray(img);
-  tray.setToolTip(`Orbe — ${HOTKEY.replace(/Control/, 'Ctrl').replace(/Space/, 'Espaço')} ou "${cfg.chamada}"`);
+  tray.setToolTip(`Orbe — ${HOTKEY.replace(/Control/, 'Ctrl').replace(/Space/, 'Espaço')} ou ${Nomes()}`);
   const refresh = () => tray.setContextMenu(Menu.buildFromTemplate([
     { label: `Conversar  (${HOTKEY.replace(/Control/, 'Ctrl').replace(/Space/, 'Espaço')})`, click: () => trigger('tray') },
     { type: 'separator' },
-    { label: `Ouvir "${cfg.chamada}"`, type: 'checkbox', checked: cfg.wakeWord, click: (i) => { cfg.wakeWord = i.checked; saveCfg(); if (phase === 'idle') wakeOn(); } },
+    { label: `Ouvir ${Nomes()}`, type: 'checkbox', checked: cfg.wakeWord, click: (i) => { cfg.wakeWord = i.checked; saveCfg(); if (phase === 'idle') wakeOn(); } },
     { label: 'Iniciar com o Windows', type: 'checkbox', checked: app.getLoginItemSettings(loginOpts()).openAtLogin, click: (i) => setLogin(i.checked) },
     { label: 'Saudação no login', type: 'checkbox', checked: cfg.loginGreeting, click: (i) => { cfg.loginGreeting = i.checked; saveCfg(); } },
     { type: 'separator' },
@@ -479,7 +511,28 @@ ipcMain.on('bargein', () => {
   listen(false, true);   // aproveita o começo da fala (preroll)
 });
 
-app.on('second-instance', () => trigger('atalho'));
+// /orbe:resumo do Claude Code: scripts\falar.ps1 chama "electron app --falar-arquivo=<txt>"
+// e o Orbe fala o texto (aparece, fala e some). Espera se estiver no meio de uma conversa.
+function falarArquivo(arq, tentativa = 0) {
+  if (!vozReady || phase !== 'idle') {
+    if (tentativa < 40) setTimeout(() => falarArquivo(arq, tentativa + 1), 3000);
+    else log('resumo descartado: Orbe ocupado');
+    return;
+  }
+  let t = '';
+  try { t = fs.readFileSync(arq, 'utf8').replace(/^﻿/, '').trim(); } catch (e) { return log('resumo: não li', arq, e.message); }
+  if (!t) return;
+  log('falar resumo:', t.slice(0, 120));
+  showOrb(); ui('caption', null);
+  setPhase('speaking'); endAfter = true; turnOpen = false; firstChunk = true; sbuf = '';
+  feedText(t + '\n'); flushText();
+  if (outstanding === 0) { endAfter = false; goIdle(); }
+}
+app.on('second-instance', (_e, argv) => {
+  const a = argv.find(x => x.startsWith('--falar-arquivo='));
+  if (a) return falarArquivo(a.slice('--falar-arquivo='.length).replace(/^"|"$/g, ''));
+  trigger('atalho');
+});
 app.whenReady().then(() => {
   createWindow();
   buildTray();

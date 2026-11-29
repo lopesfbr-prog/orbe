@@ -22,6 +22,8 @@ foreach ($p in $props.PSObject.Properties) {
   }
 }
 
+$lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'Orbe.lnk'
+if (Test-Path $lnk) { Remove-Item $lnk -Force }
 if (Test-Path $Destino) { Remove-Item $Destino -Recurse -Force; Write-Host "Apagado: $Destino" }
 if ($ApagarDados) {
   $dados = Join-Path $env:APPDATA 'Orbe'
